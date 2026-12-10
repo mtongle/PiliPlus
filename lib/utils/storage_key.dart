@@ -260,6 +260,8 @@ abstract final class SettingBoxKey {
       appFont = 'appFont',
       fishFilterEnable = 'fishFilterEnable',
       fishFilterThreshold = 'fishFilterThreshold',
+      fishFilterEndpoint = 'fishFilterEndpoint',
+      fishFilterApiKey = 'fishFilterApiKey',
       foldDepth = 'foldDepth';
 }
 

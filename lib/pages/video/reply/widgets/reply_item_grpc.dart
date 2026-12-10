@@ -470,10 +470,11 @@ class ReplyItemGrpc extends StatelessWidget {
     if (reason != null) {
       return _buildPlaceholder(context, colorScheme);
     }
-    if (FishFilterService.instance.isFolded(replyItem)) {
-      return _FishFoldHost(this);
+    if (!FishFilterService.instance.enabled) {
+      return _buildCommon(context, colorScheme);
     }
-    return _buildCommon(context, colorScheme);
+    // 服务端打分是异步的：先按当前状态渲染，分数回来后折叠行自己重建
+    return _FishFoldHost(this);
   }
 
   /// 大肥鱼过滤的折叠占位行：一行灰字 + 「展开」。
@@ -1568,10 +1569,28 @@ class _FishFoldHostState extends State<_FishFoldHost> {
   bool _open = false;
 
   @override
+  void initState() {
+    super.initState();
+    // 服务端分数是异步回来的，监听一次就够（每页最多通知几次）
+    FishFilterService.instance.addListener(_onScores);
+  }
+
+  @override
+  void dispose() {
+    FishFilterService.instance.removeListener(_onScores);
+    super.dispose();
+  }
+
+  void _onScores() {
+    if (mounted) setState(() {});
+  }
+
+  @override
   Widget build(BuildContext context) {
     final item = widget.item;
     final colorScheme = ColorScheme.of(context);
-    if (_open) {
+    final folded = !_open && FishFilterService.instance.isFolded(item.replyItem);
+    if (!folded) {
       return item._buildCommon(context, colorScheme);
     }
     return item._buildFishPlaceholder(

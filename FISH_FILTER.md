@@ -1,13 +1,38 @@
-# 大肥鱼过滤（离线版 / 方案 B'）
+# 大肥鱼过滤（服务端打分 / 方案 A）
 
-在 PiliPlus 里离线识别「大肥鱼」类 AI 评论，命中后**折叠**（不删除）成一行
+在 PiliPlus 里识别「大肥鱼」类 AI 评论，命中后**折叠**（不删除）成一行
 「已按 AI 评分折叠」，点「展开」可看原文。
 
-- 模型：LightGBM 300 棵树，**39 维**输入 = `tone38`（文本表面 + bagu 词表 + 上下文）
-  + `acc_level`（B 站等级）
-- 推理：纯 Dart 遍历树，无 ONNX、无 embedding、不联网；单条 < 1ms
-- 资产：`assets/fish/fish_lgb.json`（577KB）+ `assets/fish/bagu_wordlist.json`（8.7KB）
-- 5 折 CV：**P 0.8682 / R 0.8761 / F1 0.8722**（@0.95: P 0.9459 / R 0.7322，人类误伤 23/1313）
+**客户端不再本地打分**：评论收集后整体 POST 给局域网 `fish-detector` 服务，
+拿 `p_fish` 后按阈值折叠。服务端模型（纯语义，不看账号等级）由另一条线维护。
+
+## 为什么从「本地树推理」改成服务端
+
+最初交付的是 tone38 + acc_level 的离线 LightGBM（Dart 遍历 300 棵树）。
+用户否决了其中的账号等级特征 —— **「和手动过滤 Lv≤2 没区别」**：等级是模型的
+主要 gain 来源，保留它等于把「Lv 低的都折叠」包装成 AI 识别，会误伤真人小号。
+去掉等级后 tone38 单独 F1 只有 0.74，得不偿失。
+
+改为服务端后，客户端不再需要 38 维特征与树解释器，`features.dart` / `bagu.dart` /
+`lgb_scorer.dart` / `assets/fish/` 全部删除（保留只会变成一份没人维护的平行实现）。
+
+## 接口
+
+```http
+POST {endpoint}/v1/score
+X-API-Key: <key>
+Content-Type: application/json
+
+{"comments":[{"id":"322597457457","text":"...","video_title":"...",
+              "parent_text":"","parent_uname":""}]}
+
+200 {"results":[{"id":"322597457457","p_fish":0.93}]}
+```
+
+- 端点默认 `http://192.168.0.111:8790`（设置页可改，存本机）
+- 单批上限 50 条，一页超过就分批
+- `p_fish: null` / 缺 id → 该条放行
+- 失败（超时/不可达/4xx/5xx/格式错）→ 整批放行，熔断 60s
 
 ## 怎么开
 
@@ -15,80 +40,85 @@
 
 | 项 | 默认 | 说明 |
 |---|---|---|
-| 开关 | 关 | 关掉时零开销（连模型都不加载） |
-| 折叠阈值 | **0.95** | `p(fish) ≥ 阈值` 才折叠；0.90 时人类误伤约 2.9%，0.95 更保守 |
+| 开关 | 关 | 关掉时 `evaluatePage` 直接 return，零请求 |
+| 服务端点 | `http://192.168.0.111:8790` | docker compose 部署的家用服务 |
+| API Key | 空 | 只存本机 Hive（明文，未加密），不入库、不写日志 |
+| 折叠阈值 | **0.90** | 服务端换模型后需重新校准；越低越激进 |
+| 测试连接 | — | 空批 POST `/v1/score`，失败再试 `GET /health` |
 
 ## 代码结构
 
 | 文件 | 作用 |
 |---|---|
-| `lib/fish_filter/features.dart` | 38 维特征，`bili/ml/features.py` 的逐条移植 |
-| `lib/fish_filter/bagu.dart` | 八股词表打分，`feiyu-labor/bagu.py` 的移植（只读文本部分） |
-| `lib/fish_filter/lgb_scorer.dart` | LightGBM 树的纯 Dart 解释器 |
-| `lib/fish_filter/fish_filter_service.dart` | 单例：资产加载、整页批量打分、折叠集合、统计 |
-| `lib/fish_filter/fish_comment.dart` | 输入 DTO（text/uname/level/title/parent） |
-| `lib/pages/setting/pages/fish_filter_setting.dart` | 设置页 |
-| `tool/fish_export_model.py` | 重训 + 导出资产 + 生成 golden（Python 侧） |
-| `tool/fish_golden_check.dart` | Dart↔Python 一致性自检（可单独 `dart run`） |
-| `test/fish_filter_golden_test.dart` | 同一检查的测试版（无 golden 时跳过） |
+| `lib/fish_filter/fish_comment.dart` | 入参 DTO（id/text/video_title/parent_text/parent_uname） |
+| `lib/fish_filter/fish_api_client.dart` | 纯 Dart HTTP 客户端（dio），可脱离 Flutter 单测 |
+| `lib/fish_filter/fish_filter_service.dart` | 状态机：分批、熔断、缓存、折叠集合、统计、连接测试 |
+| `lib/pages/setting/pages/fish_filter_setting.dart` | 设置页（开关/端点/Key/阈值/测试/统计） |
 
 ## 接入点
 
 1. `ReplyGrpc.mainList / detailList / foldList / dialogList`：拿到整页 `ReplyInfo`
-   之后、返回 controller 之前，`await FishFilterService.instance.evaluatePage(...)`
-   一次性把整页（含楼中楼）打分并标记。**`needRemoveGrpc` 一行未改**，上游 rebase 不冲突。
-2. `ReplyItemGrpc.build()`：`reason != null`（已删除父评）优先，其次
-   `FishFilterService.isFolded(replyItem)` → 渲染折叠占位行。主楼 5 个渲染点
-   （`video/reply/view.dart`、`main_reply`、`common_dyn_page`、`my_reply`、`save_panel`）
-   都走这个 widget，所以不用逐处改。
-3. `videoTitle` 由 `VideoReplyController` 传给 `mainList`，用于 `ctx_title_*` 三维。
+   之后调 `FishFilterService.instance.evaluatePage(...)`，**void、不 await**，
+   评论照常返回，不阻塞首屏。`needRemoveGrpc` 一行未改。
+2. `ReplyItemGrpc.build()`：开关打开时统一包一层 `_FishFoldHost`，它监听 service 的
+   `notifyListeners()`；分数回来 → `setState` → 命中项换成折叠占位行。
+   主楼 5 个渲染点（`video/reply/view.dart`、`main_reply`、`common_dyn_page`、
+   `my_reply`、`save_panel`）都走这个 widget，不用逐处改。
+3. `videoTitle` 由 `VideoReplyController` 传给 `mainList`，进 `video_title` 字段。
 
-## 重训 / 换模型
+## 降级行为
 
-```bash
-export FISH_BASE=/path/to/piliplus-feasibility FISH_ML_DIR=/path/to/bili/ml
-/path/to/bili/ml/.venv/bin/python tool/fish_export_model.py
-# 产物 dist/fish_lgb.json + dist/bagu_wordlist.json + dist/golden*.json
-cp dist/fish_lgb.json dist/bagu_wordlist.json assets/fish/
-cp dist/golden.json .          # golden 不入库（含真实评论），仅本地验用
-dart run tool/fish_golden_check.dart dist/golden.json
+| 场景 | 行为 |
+|---|---|
+| 未开启 / 端点为空 | 不请求，全部放行 |
+| 连接超时（2s）/ 读超时（5s） | 本批放行；熔断 60s；设置页显示「服务不可达（Ns 后重试）」 |
+| HTTP 401 / 500 / 响应格式错 | 同上，`last_error` 里显示状态码与响应片段 |
+| 单条 `p_fish: null` | 该条放行，其余照常 |
+| 服务恢复 | 下一次请求成功后自动解除熔断 |
+
+## 协议验证（本机实测）
+
+用 Python 写的严格 stub 服务（`X-API-Key` 校验 + 请求体必须恰好是那 5 个字段，
+否则 400）跑 `FishApiClient` 的协议冒烟，9 项全过：
+
+```
+PASS  score returns 2 of 3 (null skipped)  ({1001: 0.97, 1002: 0.02})
+PASS  fish text scored high
+PASS  human text scored low
+PASS  latency recorded  (181ms)
+PASS  bad key throws  (HTTP 401 {detail: bad api key})
+PASS  unreachable throws  (连接失败（地址不可达或服务未启动）)
+PASS  probe ok  (连通正常 · 2ms)
+PASS  endpoint normalized
+PASS  exact 5 fields accepted
+ALL PASS
 ```
 
-`tool/fish_export_model.py` 的口径与 `analysis/ab_eval.py` 完全一致：
-`StratifiedKFold(5, shuffle, random_state=42)` + `n_estimators=300, lr=0.05,
-num_leaves=31, class_weight='balanced', deterministic=True`，**不做标准化**
-（树阈值就是原始特征空间，Dart 端无需 mean/std）。
+stub 侧记录的实际上线报文：
 
-## 一致性验证（本机实测）
+```json
+{"path":"/v1/score","key":"testkey",
+ "body":{"comments":[{"id":"1001","text":"这条有鱼","video_title":"标题A",
+                      "parent_text":"","parent_uname":""}]}}
+```
 
-| 检查 | 结果 |
-|---|---|
-| 1862 条语料 × 39 维特征，Dart vs Python | **最大绝对差 0.0（0 个格子不一致）** |
-| 1862 条 p(fish)，Dart 树遍历 vs `booster.predict` | **最大绝对差 8.9e-16** |
-| 200 条抽样（`dist/golden.json`） | 同上，0.0 / 8.9e-16 |
-
-速度（x86 桌面 JIT，`tool/fish_golden_check.dart` 同款路径）：模型加载 77ms，
-全流程 **0.297 ms/条**，一页 20 条约 **6ms**。
-
-移植时踩过的一个真坑：Python `_RE_NGRAM_STRIP` 里同时有 `"` 和 `'`，Dart 第一版
-漏了 ASCII 单引号，导致标题含 `DEMON'S SHOT` 的 3 条样本 `ctx_title_overlap`
-漂移 0.002（分数差 0.0056）。补上后归零。
+这验证了：请求形状、`X-API-Key` 头、`p_fish: null` 当放行、401/不可达的报错文案、
+空批探测、端点尾斜杠归一化。**未验证**：真实服务端的行为、真机 UI。
 
 ## 已知限制
 
-1. `ctx_parent_fish` 的 `hint.verdict`（规则引擎先验）客户端没有，只按父评昵称判断
-   —— 与 Python 侧**未调用 `attach_parent_verdict()` 时完全一致**（训练/评估本来就没用它）。
-2. `bagu_score` 依赖的 `analyze()` 全量移植了；`score_fish()` / `analyze_batch()`
-   没移植（前者吃昵称签名、tone 模式不用；后者要整批语料）。
-3. 折叠状态只存内存，重启 App 后重新打分（无副作用，只是重新算一遍）。
-4. 主楼折叠后，楼中楼一起隐藏；展开即恢复原样。
-5. 精度天花板是 0.86（没有 768 维 embedding），比线上 807 维模型低 2.04pp。
+1. **没有真机/模拟器验证**：`adb devices` 为空，只验证到编译通过 + APK 打包正确 +
+   静态分析干净。UI 折叠与真实服务的联调没跑过。
+2. 评论正文会发给配置的局域网服务端 —— 这是方案 A 的固有代价，设置页已写明。
+3. 折叠状态只在内存（重启后重新打分；服务端有缓存则很快）。
+4. 阈值默认 0.90 是旧模型的经验值，服务端换成纯语义模型后**必须重新校准**。
+5. `flutter test` 在本容器跑不起来（`cnativeapi` 的 native-assets hook 需要 GTK3/X11
+   开发包，无 root 装不了）；本功能是纯 HTTP 客户端，没有可离线断言的模型逻辑，故未加单测。
 
 ## 构建环境（这个 fork 不是「原版 Flutter 就能编」）
 
 PiliPlus 依赖一组对 Flutter SDK 的补丁（`lib/scripts/*.patch`），不打补丁会有
-100+ 个编译错误（`MediaQuery.shortestSideOf`、`RenderParagraph.textPainter` …）。
-本机做法：
+100+ 个编译错误（`MediaQuery.shortestSideOf`、`RenderParagraph.textPainter` 等）。
 
 ```bash
 # 1) Flutter 3.47.9（pubspec 精确约束）

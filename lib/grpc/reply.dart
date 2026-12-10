@@ -130,9 +130,9 @@ abstract final class ReplyGrpc {
       MainListReply.fromBuffer,
     );
     if (res case Success(:final response)) {
-      // 大肥鱼过滤：整页（主楼 + 楼中楼）批量打分，命中只做「折叠」标记，
-      // 不删除评论；折叠渲染在 ReplyItemGrpc 里完成。
-      await FishFilterService.instance.evaluatePage(
+      // 大肥鱼过滤：整页（主楼 + 楼中楼）交给服务端打分，fire-and-forget，
+      // 不阻塞评论返回；命中只做「折叠」标记，不删除评论。
+      FishFilterService.instance.evaluatePage(
         [
           if (response.hasUpTop()) response.upTop,
           ...response.replies,
@@ -200,7 +200,7 @@ abstract final class ReplyGrpc {
       DetailListReply.fromBuffer,
     );
     if (res.dataOrNull case final data?) {
-      await FishFilterService.instance.evaluatePage([data.root]);
+      FishFilterService.instance.evaluatePage([data.root]);
     }
     return res
       ..dataOrNull?.root.replies.removeWhere(
@@ -229,7 +229,7 @@ abstract final class ReplyGrpc {
       FoldListResp.fromBuffer,
     );
     if (res.dataOrNull case final data?) {
-      await FishFilterService.instance.evaluatePage(data.replies);
+      FishFilterService.instance.evaluatePage(data.replies);
     }
     return res..dataOrNull?.replies.removeWhere(needRemoveGrpc);
   }
@@ -253,7 +253,7 @@ abstract final class ReplyGrpc {
       DialogListReply.fromBuffer,
     );
     if (res.dataOrNull case final data?) {
-      await FishFilterService.instance.evaluatePage(data.replies);
+      FishFilterService.instance.evaluatePage(data.replies);
     }
     return res..dataOrNull?.replies.removeWhere(needRemoveGrpc);
   }

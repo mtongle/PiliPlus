@@ -1131,6 +1131,14 @@ abstract final class Pref {
       _setting.get(SettingBoxKey.fishFilterEnable, defaultValue: false);
 
   static double get fishFilterThreshold =>
-      (_setting.get(SettingBoxKey.fishFilterThreshold, defaultValue: 0.95) as num)
+      (_setting.get(SettingBoxKey.fishFilterThreshold, defaultValue: 0.90) as num)
           .toDouble();
+
+  static String get fishFilterEndpoint => _setting.get(
+        SettingBoxKey.fishFilterEndpoint,
+        defaultValue: 'http://192.168.0.111:8790',
+      );
+
+  static String get fishFilterApiKey =>
+      _setting.get(SettingBoxKey.fishFilterApiKey, defaultValue: '');
 }
