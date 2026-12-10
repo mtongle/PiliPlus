@@ -169,6 +169,7 @@ abstract final class ReplyGrpc {
             rpid: rpid,
             mode: mode,
             offset: offset,
+            videoTitle: videoTitle,
           );
         }
       }
