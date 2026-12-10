@@ -1,4 +1,5 @@
 import 'package:PiliPlus/common/constants.dart';
+import 'package:PiliPlus/fish_filter/fish_filter_service.dart';
 import 'package:PiliPlus/grpc/bilibili/main/community/reply/v1.pb.dart';
 import 'package:PiliPlus/grpc/bilibili/pagination.pb.dart';
 import 'package:PiliPlus/grpc/grpc_req.dart';
@@ -110,6 +111,7 @@ abstract final class ReplyGrpc {
     Int64? rpid,
     required Mode mode,
     required String? offset,
+    String? videoTitle,
     // Int64? cursorNext,
   }) async {
     final res = await GrpcReq.request(
@@ -128,6 +130,16 @@ abstract final class ReplyGrpc {
       MainListReply.fromBuffer,
     );
     if (res case Success(:final response)) {
+      // 大肥鱼过滤：整页（主楼 + 楼中楼）批量打分，命中只做「折叠」标记，
+      // 不删除评论；折叠渲染在 ReplyItemGrpc 里完成。
+      await FishFilterService.instance.evaluatePage(
+        [
+          if (response.hasUpTop()) response.upTop,
+          ...response.replies,
+        ],
+        title: videoTitle,
+      );
+
       // keyword filter
       if (response.hasUpTop()) {
         final topReply = response.upTop;
@@ -186,6 +198,9 @@ abstract final class ReplyGrpc {
       ),
       DetailListReply.fromBuffer,
     );
+    if (res.dataOrNull case final data?) {
+      await FishFilterService.instance.evaluatePage([data.root]);
+    }
     return res
       ..dataOrNull?.root.replies.removeWhere(
         removed == null
@@ -212,6 +227,9 @@ abstract final class ReplyGrpc {
       ),
       FoldListResp.fromBuffer,
     );
+    if (res.dataOrNull case final data?) {
+      await FishFilterService.instance.evaluatePage(data.replies);
+    }
     return res..dataOrNull?.replies.removeWhere(needRemoveGrpc);
   }
 
@@ -233,6 +251,9 @@ abstract final class ReplyGrpc {
       ),
       DialogListReply.fromBuffer,
     );
+    if (res.dataOrNull case final data?) {
+      await FishFilterService.instance.evaluatePage(data.replies);
+    }
     return res..dataOrNull?.replies.removeWhere(needRemoveGrpc);
   }
 

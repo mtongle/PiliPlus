@@ -258,6 +258,8 @@ abstract final class SettingBoxKey {
       liveCdnUrl = 'liveCdnUrl',
       saveReply = 'saveReply',
       appFont = 'appFont',
+      fishFilterEnable = 'fishFilterEnable',
+      fishFilterThreshold = 'fishFilterThreshold',
       foldDepth = 'foldDepth';
 }
 

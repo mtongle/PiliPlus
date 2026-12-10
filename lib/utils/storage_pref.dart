@@ -1126,4 +1126,11 @@ abstract final class Pref {
 
   static bool get autoWearMedal =>
       _setting.get(SettingBoxKey.autoWearMedal, defaultValue: false);
+
+  static bool get fishFilterEnable =>
+      _setting.get(SettingBoxKey.fishFilterEnable, defaultValue: false);
+
+  static double get fishFilterThreshold =>
+      (_setting.get(SettingBoxKey.fishFilterThreshold, defaultValue: 0.95) as num)
+          .toDouble();
 }

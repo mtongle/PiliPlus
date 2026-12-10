@@ -17,6 +17,7 @@ import 'package:PiliPlus/common/widgets/text_more/text_more.dart';
 import 'package:PiliPlus/common/widgets/translucent_row.dart';
 import 'package:PiliPlus/grpc/bilibili/main/community/reply/v1.pb.dart'
     show ReplyInfo, ReplyControl, Content, Url, ReplyControl_VoteOption, Emote;
+import 'package:PiliPlus/fish_filter/fish_filter_service.dart';
 import 'package:PiliPlus/grpc/reply.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/http/reply.dart';
@@ -466,9 +467,53 @@ class ReplyItemGrpc extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = ColorScheme.of(context);
 
-    return reason != null
-        ? _buildPlaceholder(context, colorScheme)
-        : _buildCommon(context, colorScheme);
+    if (reason != null) {
+      return _buildPlaceholder(context, colorScheme);
+    }
+    if (FishFilterService.instance.isFolded(replyItem)) {
+      return _FishFoldHost(this);
+    }
+    return _buildCommon(context, colorScheme);
+  }
+
+  /// 大肥鱼过滤的折叠占位行：一行灰字 + 「展开」。
+  Widget _buildFishPlaceholder(
+    BuildContext context,
+    ColorScheme colorScheme,
+    VoidCallback onExpand,
+  ) {
+    return _replyItemLayout(
+      context: context,
+      depth: depth,
+      needDivider: needDivider,
+      onTap: onExpand,
+      onTapLine: onExpand,
+      content: _replyContentLayout(
+        noPad: true,
+        header: _buildHeader(context, colorScheme),
+        message: GestureDetector(
+          onTap: onExpand,
+          child: Text(
+            '已按 AI 评分折叠',
+            style: TextStyle(
+              height: 1.75,
+              fontSize: 14,
+              color: colorScheme.outline,
+            ),
+          ),
+        ),
+        actions: _replyActionBarLayout(
+          noPad: true,
+          leftButtons: [
+            _replyTextButton(
+              label: '展开',
+              textStyle: _getActionStyle(colorScheme),
+              onPressed: onExpand,
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _buildPlaceholder(BuildContext context, ColorScheme colorScheme) {
@@ -1503,6 +1548,36 @@ class ReplyItemGrpc extends StatelessWidget {
             title: Text('检查评论', style: style),
           ),
       ],
+    );
+  }
+}
+
+/// 大肥鱼过滤的折叠宿主：默认显示占位行，点开后原样渲染整条评论。
+///
+/// 展开状态只活在本次挂载期间（列表回收后重新折叠），符合「折叠而非删除」。
+class _FishFoldHost extends StatefulWidget {
+  const _FishFoldHost(this.item);
+
+  final ReplyItemGrpc item;
+
+  @override
+  State<_FishFoldHost> createState() => _FishFoldHostState();
+}
+
+class _FishFoldHostState extends State<_FishFoldHost> {
+  bool _open = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final item = widget.item;
+    final colorScheme = ColorScheme.of(context);
+    if (_open) {
+      return item._buildCommon(context, colorScheme);
+    }
+    return item._buildFishPlaceholder(
+      context,
+      colorScheme,
+      () => setState(() => _open = true),
     );
   }
 }

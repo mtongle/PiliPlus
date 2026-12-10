@@ -97,6 +97,14 @@ List<SettingsModel> get replySettings => [
     },
   ),
   NormalModel(
+    title: '大肥鱼过滤',
+    getSubtitle: () => Pref.fishFilterEnable
+        ? '已开启 · 阈值 ${Pref.fishFilterThreshold.toStringAsFixed(2)}'
+        : '离线 AI 评分，折叠疑似 AI 评论',
+    leading: const Icon(Icons.filter_alt_outlined),
+    onTap: (context, setState) => Get.toNamed('/fishFilter'),
+  ),
+  NormalModel(
     title: '线程式评论折叠阈值',
     getSubtitle: () => '当前：「${Pref.foldDepth}」，0为不折叠',
     leading: const Icon(Icons.compress),

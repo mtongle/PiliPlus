@@ -78,6 +78,17 @@ class VideoReplyController extends ReplyController<MainListReply>
     );
   }
 
+  /// 大肥鱼过滤要用视频标题算 ctx_title_* 三维；拿不到就传 null。
+  String? get _fishVideoTitle {
+    try {
+      return videoCtr.isUgc
+          ? videoCtr.ugcIntroCtr.videoDetail.value.title
+          : videoCtr.pgcIntroCtr.videoDetail.value.title;
+    } catch (_) {
+      return null;
+    }
+  }
+
   @override
   Future<LoadingState<MainListReply>> customGetData() => ReplyGrpc.mainList(
     oid: oid,
@@ -85,5 +96,6 @@ class VideoReplyController extends ReplyController<MainListReply>
     type: replyType,
     mode: mode,
     offset: nextOffset,
+    videoTitle: _fishVideoTitle,
   );
 }
