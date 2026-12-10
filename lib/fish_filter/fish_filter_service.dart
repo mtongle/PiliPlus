@@ -98,6 +98,9 @@ class FishFilterService extends ChangeNotifier {
 
   double? scoreOf(ReplyInfo reply) => _scores[reply.id.toString()];
 
+  /// 让可见的评论行重建一次（例如调试评分开关切换后立即生效）。
+  void refresh() => notifyListeners();
+
   void resetStats() {
     _evaluated = 0;
     _foldedCount = 0;

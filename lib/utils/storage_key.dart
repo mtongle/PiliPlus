@@ -262,6 +262,8 @@ abstract final class SettingBoxKey {
       fishFilterThreshold = 'fishFilterThreshold',
       fishFilterEndpoint = 'fishFilterEndpoint',
       fishFilterApiKey = 'fishFilterApiKey',
+      fishFilterDebugScore = 'fishFilterDebugScore',
+      fishCorrections = 'fishCorrections',
       foldDepth = 'foldDepth';
 }
 

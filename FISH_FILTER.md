@@ -45,6 +45,51 @@ Content-Type: application/json
 | API Key | 空 | 只存本机 Hive（明文，未加密），不入库、不写日志 |
 | 折叠阈值 | **0.90** | 服务端换模型后需重新校准；越低越激进 |
 | 测试连接 | — | 空批 POST `/v1/score`，失败再试 `GET /health` |
+| 显示评分（调试） | 关 | 每条评论下方显示 `鱼 87%` 徽章（含折叠占位条） |
+| 判断纠正记录 | — | 条数统计 + 导出 JSONL / 复制 / 清空 |
+
+## 三个交互（真机反馈后加的）
+
+### 1. 调试评分徽章
+
+「显示评分（调试）」打开后，每条**已被打分**的评论在正文下方显示一枚小徽章：
+
+```
+鱼 87%
+```
+
+配色：`p ≥ 0.90` 红（`colorScheme.error`）、`0.50 ≤ p < 0.90` 橙、`p < 0.50` 灰。
+折叠占位条同样带分数（`已按 AI 评分折叠` 后面跟同一枚徽章）。
+开关关闭时徽章完全不渲染（折叠条上也不显示）。切换开关会立刻刷新已渲染的行
+（`FishFilterService.refresh()` → 折叠宿主 `setState`）。
+
+### 2. 判断纠正按钮
+
+过滤开启时，每条评论正文下方、徽章右侧有一个小旗按钮（`Icons.flag_outlined`，
+17px，长按提示当前判断与将要翻转的方向）：
+
+- 当前被折叠（判为鱼）→ 提示「指正：这是真人（当前判为鱼）」，记录 `flipped_label = human`
+- 当前放行（判为人）→ 提示「指正：这是鱼（当前判为真人）」，记录 `flipped_label = fish`
+
+点一下写一条记录并 toast「已记录纠正」。同一 rpid 重复点覆盖旧记录（以最后一次为准）。
+折叠占位条的操作行里也有同一个按钮，不用先展开。
+
+### 3. 纠正记录导出
+
+设置页显示条数，两个按钮：
+
+- **导出纠正记录** → `StorageUtils.saveBytes2File`（PiliPlus 现有的 file_picker 保存机制，
+  Android 走系统「保存到」对话框，桌面直接写盘），文件名 `fish_corrections_<时间>.jsonl`
+- **复制** → 剪贴板；超过 90KB 只复制前 90KB 并提示改用导出
+
+清空按钮带二次确认。存储键：`SettingBoxKey.fishCorrections`（`setting` Box，
+每行一个 JSON 字符串），与服务器无关，不入 git。
+
+JSONL 每行形如：
+
+```json
+{"rpid":"322597457457","text":"这条评论……","p_fish":0.93,"judgment":"folded","label":"fish","flipped_label":"human","time":"2026-12-10T18:56:00.123"}
+```
 
 ## 代码结构
 
@@ -53,6 +98,7 @@ Content-Type: application/json
 | `lib/fish_filter/fish_comment.dart` | 入参 DTO（id/text/video_title/parent_text/parent_uname） |
 | `lib/fish_filter/fish_api_client.dart` | 纯 Dart HTTP 客户端（dio），可脱离 Flutter 单测 |
 | `lib/fish_filter/fish_filter_service.dart` | 状态机：分批、熔断、缓存、折叠集合、统计、连接测试 |
+| `lib/fish_filter/fish_correction_store.dart` | 纠正记录模型 + Hive 读写 + JSONL 序列化 |
 | `lib/pages/setting/pages/fish_filter_setting.dart` | 设置页（开关/端点/Key/阈值/测试/统计） |
 
 ## 接入点
@@ -114,6 +160,9 @@ stub 侧记录的实际上线报文：
 4. 阈值默认 0.90 是旧模型的经验值，服务端换成纯语义模型后**必须重新校准**。
 5. `flutter test` 在本容器跑不起来（`cnativeapi` 的 native-assets hook 需要 GTK3/X11
    开发包，无 root 装不了）；本功能是纯 HTTP 客户端，没有可离线断言的模型逻辑，故未加单测。
+6. **徽章/纠正按钮/导出对话框没有真机验证**：只过了编译与静态分析。
+   按钮放在正文下方左对齐（徽章右 8px），`IconButton` 压缩到 28×28、`iconSize: 17`，
+   视觉上应当不抢行；真机上如果挤到楼中楼缩进，优先调 `_buildFishMeta` 的间距。
 
 ## 构建环境（这个 fork 不是「原版 Flutter 就能编」）
 

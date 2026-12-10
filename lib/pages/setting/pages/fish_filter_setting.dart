@@ -1,9 +1,15 @@
+import 'dart:convert';
+import 'dart:typed_data' show Uint8List;
+
 import 'package:PiliPlus/common/widgets/scaffold/simple_scaffold.dart';
 import 'package:PiliPlus/common/widgets/view_safe_area.dart';
+import 'package:PiliPlus/fish_filter/fish_correction_store.dart';
 import 'package:PiliPlus/fish_filter/fish_filter_service.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
+import 'package:PiliPlus/utils/storage_utils.dart';
+import 'package:PiliPlus/utils/utils.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -19,6 +25,7 @@ class _FishFilterSettingPageState extends State<FishFilterSettingPage> {
   final _service = FishFilterService.instance;
   late bool _enable = Pref.fishFilterEnable;
   late double _threshold = Pref.fishFilterThreshold;
+  late bool _debugScore = Pref.fishFilterDebugScore;
   late final TextEditingController _endpointCtrl =
       TextEditingController(text: Pref.fishFilterEndpoint);
   late final TextEditingController _keyCtrl =
@@ -65,6 +72,61 @@ class _FishFilterSettingPageState extends State<FishFilterSettingPage> {
       _testResult = r.message;
     });
     SmartDialog.showToast(r.message);
+  }
+
+  Future<void> _exportCorrections() async {
+    final jsonl = FishCorrectionStore.toJsonl();
+    if (jsonl.isEmpty) {
+      SmartDialog.showToast('暂无纠正记录');
+      return;
+    }
+    final ts = DateTime.now()
+        .toIso8601String()
+        .substring(0, 19)
+        .replaceAll(':', '-');
+    await StorageUtils.saveBytes2File(
+      name: 'fish_corrections_$ts.jsonl',
+      bytes: Uint8List.fromList(utf8.encode('$jsonl\n')),
+    );
+  }
+
+  Future<void> _copyCorrections() async {
+    final jsonl = FishCorrectionStore.toJsonl();
+    if (jsonl.isEmpty) {
+      SmartDialog.showToast('暂无纠正记录');
+      return;
+    }
+    if (jsonl.length > 90000) {
+      await Utils.copyText(jsonl.substring(0, 90000), needToast: false);
+      SmartDialog.showToast('记录过大，已复制前 90KB，建议用「导出纠正记录」');
+    } else {
+      await Utils.copyText(jsonl, needToast: false);
+      SmartDialog.showToast('已复制 ${jsonl.split('\n').length} 条 JSONL');
+    }
+  }
+
+  Future<void> _clearCorrections() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('清空纠正记录？'),
+        content: const Text('本地记录的判断纠正会全部删除，且无法恢复。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('清空'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await FishCorrectionStore.clear();
+      SmartDialog.showToast('已清空');
+    }
   }
 
   @override
@@ -228,6 +290,69 @@ class _FishFilterSettingPageState extends State<FishFilterSettingPage> {
                 _service.resetStats();
                 SmartDialog.showToast('已重置');
               },
+            ),
+            ValueListenableBuilder<int>(
+              valueListenable: FishCorrectionStore.countNotifier,
+              builder: (context, count, _) => ListTile(
+                title: const Text('清空纠正记录'),
+                subtitle: const Text('删除本地全部纠正记录（会二次确认）'),
+                enabled: count > 0,
+                onTap: count == 0 ? null : _clearCorrections,
+              ),
+            ),
+            const Divider(height: 1),
+            SwitchListTile(
+              value: _debugScore,
+              title: const Text('显示评分（调试）'),
+              subtitle: const Text('每条已打分的评论下方显示 p(fish)：≥90% 红 / 50–90% 橙 / <50% 灰'),
+              onChanged: (v) async {
+                await GStorage.setting.put(
+                  SettingBoxKey.fishFilterDebugScore,
+                  v,
+                );
+                setState(() => _debugScore = v);
+                // 已渲染的评论行立即显示/隐藏徽章
+                FishFilterService.instance.refresh();
+              },
+            ),
+            const Divider(height: 1),
+            ValueListenableBuilder<int>(
+              valueListenable: FishCorrectionStore.countNotifier,
+              builder: (context, count, _) => Column(
+                children: [
+                  ListTile(
+                    title: const Text('判断纠正记录'),
+                    subtitle: Text(
+                      count == 0
+                          ? '还没有记录：在评论区点评论下方的 ⚑ 即可指正'
+                          : '共 $count 条（同一评论重复指正以最后一次为准）',
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed:
+                                count == 0 ? null : _exportCorrections,
+                            icon: const Icon(Icons.ios_share, size: 18),
+                            label: const Text('导出纠正记录'),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: count == 0 ? null : _copyCorrections,
+                            icon: const Icon(Icons.copy_all_outlined, size: 18),
+                            label: const Text('复制'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 20, 16, 0),

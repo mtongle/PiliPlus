@@ -1141,4 +1141,7 @@ abstract final class Pref {
 
   static String get fishFilterApiKey =>
       _setting.get(SettingBoxKey.fishFilterApiKey, defaultValue: '');
+
+  static bool get fishFilterDebugScore =>
+      _setting.get(SettingBoxKey.fishFilterDebugScore, defaultValue: false);
 }

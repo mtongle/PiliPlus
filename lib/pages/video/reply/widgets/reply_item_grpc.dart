@@ -17,6 +17,7 @@ import 'package:PiliPlus/common/widgets/text_more/text_more.dart';
 import 'package:PiliPlus/common/widgets/translucent_row.dart';
 import 'package:PiliPlus/grpc/bilibili/main/community/reply/v1.pb.dart'
     show ReplyInfo, ReplyControl, Content, Url, ReplyControl_VoteOption, Emote;
+import 'package:PiliPlus/fish_filter/fish_correction_store.dart';
 import 'package:PiliPlus/fish_filter/fish_filter_service.dart';
 import 'package:PiliPlus/grpc/reply.dart';
 import 'package:PiliPlus/http/loading_state.dart';
@@ -494,13 +495,22 @@ class ReplyItemGrpc extends StatelessWidget {
         header: _buildHeader(context, colorScheme),
         message: GestureDetector(
           onTap: onExpand,
-          child: Text(
-            '已按 AI 评分折叠',
-            style: TextStyle(
-              height: 1.75,
-              fontSize: 14,
-              color: colorScheme.outline,
-            ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '已按 AI 评分折叠',
+                style: TextStyle(
+                  height: 1.75,
+                  fontSize: 14,
+                  color: colorScheme.outline,
+                ),
+              ),
+              if (_debugScoreOf(replyItem) case final s?) ...[
+                const SizedBox(width: 6),
+                _scoreChip(colorScheme, s),
+              ],
+            ],
           ),
         ),
         actions: _replyActionBarLayout(
@@ -511,10 +521,104 @@ class ReplyItemGrpc extends StatelessWidget {
               textStyle: _getActionStyle(colorScheme),
               onPressed: onExpand,
             ),
+            if (FishFilterService.instance.enabled)
+              _correctButton(context, colorScheme),
           ],
         ),
       ),
     );
+  }
+
+  // ── 大肥鱼：调试评分徽章 + 判断纠正 ─────────────────────────
+
+  /// 只在「显示评分（调试）」打开且确有分数时返回，否则 null（完全不渲染）。
+  static double? _debugScoreOf(ReplyInfo item) {
+    if (!Pref.fishFilterDebugScore) return null;
+    return FishFilterService.instance.scoreOf(item);
+  }
+
+  Widget _buildMessageWithFishMeta(
+    BuildContext context,
+    ColorScheme colorScheme,
+    ReplyControl replyControl,
+  ) {
+    final message = _buildMessageWidget(context, colorScheme, replyControl);
+    if (!FishFilterService.instance.enabled) return message;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        message,
+        Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (_debugScoreOf(replyItem) case final s?) ...[
+                _scoreChip(colorScheme, s),
+                const SizedBox(width: 8),
+              ],
+              _correctButton(context, colorScheme),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// p(fish) 徽章：≥0.90 红 / 0.50–0.90 橙 / <0.50 灰。
+  Widget _scoreChip(ColorScheme colorScheme, double p) {
+    final color = p >= 0.90
+        ? colorScheme.error
+        : (p >= 0.50 ? Colors.orange : colorScheme.outline);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: color.withValues(alpha: 0.45), width: 0.8),
+      ),
+      child: Text(
+        '鱼 ${(p * 100).round()}%',
+        style: TextStyle(
+          fontSize: 11,
+          height: 1.2,
+          color: color,
+          fontWeight: FontWeight.w500,
+        ),
+      ),
+    );
+  }
+
+  /// 指正按钮：点一下把当前判断翻转后记进本地 Hive。
+  Widget _correctButton(BuildContext context, ColorScheme colorScheme) {
+    final feedback = FishFilterService.instance.isFolded(replyItem);
+    return IconButton(
+      icon: Icon(
+        Icons.flag_outlined,
+        size: 17,
+        color: colorScheme.outline,
+      ),
+      tooltip: feedback
+          ? '指正：这是真人（当前判为鱼）'
+          : '指正：这是鱼（当前判为真人）',
+      visualDensity: VisualDensity.compact,
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+      onPressed: () => _onCorrect(context, feedback),
+    );
+  }
+
+  Future<void> _onCorrect(BuildContext context, bool folded) async {
+    final svc = FishFilterService.instance;
+    await FishCorrectionStore.record(
+      rpid: replyItem.id.toString(),
+      text: replyItem.content.message,
+      folded: folded,
+      pFish: svc.scoreOf(replyItem),
+    );
+    feedBack();
+    SmartDialog.showToast('已记录纠正');
   }
 
   Widget _buildPlaceholder(BuildContext context, ColorScheme colorScheme) {
@@ -568,7 +672,7 @@ class ReplyItemGrpc extends StatelessWidget {
         voteOption: replyControl.hasVoteOption()
             ? _buildVoteOption(colorScheme, replyControl.voteOption)
             : null,
-        message: _buildMessageWidget(context, colorScheme, replyControl),
+        message: _buildMessageWithFishMeta(context, colorScheme, replyControl),
         pictures: _buildPictures(),
         actions: replyLevel == 0
             ? null
