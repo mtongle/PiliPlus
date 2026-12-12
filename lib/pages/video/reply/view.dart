@@ -5,6 +5,7 @@ import 'package:PiliPlus/common/widgets/flutter/refresh_indicator.dart';
 import 'package:PiliPlus/common/widgets/loading_widget/http_error.dart';
 import 'package:PiliPlus/common/widgets/scaffold/simple_scaffold.dart';
 import 'package:PiliPlus/common/widgets/sliver/sliver_floating_header.dart';
+import 'package:PiliPlus/fish_filter/fish_filter_service.dart';
 import 'package:PiliPlus/grpc/bilibili/main/community/reply/v1.pb.dart'
     show ReplyInfo, MainListReply;
 import 'package:PiliPlus/http/loading_state.dart';
@@ -113,6 +114,8 @@ class _VideoReplyPanelState extends State<VideoReplyPanel>
                   }),
                 ),
               ),
+              // 大肥鱼过滤的「本页状态」细行：紧贴排序行，只在开启时出现
+              const SliverToBoxAdapter(child: _FishFilterStatusBar()),
               Obx(() => _buildBody(controller.loadingState.value)),
             ],
           ),
@@ -223,5 +226,84 @@ class _VideoReplyPanelState extends State<VideoReplyPanel>
           onReload: controller.onReload,
         );
     }
+  }
+}
+
+/// 评论流顶部的「本页大肥鱼状态」细行。
+///
+/// 三种态：正常（本页折叠 N 条 + 全部展开）、未配置端点、服务不可达/熔断。
+/// 后两种整行可点，跳到 `/fishFilter` 处理；关闭过滤时整行消失（零占位）。
+class _FishFilterStatusBar extends StatelessWidget {
+  const _FishFilterStatusBar();
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = ColorScheme.of(context);
+    final service = FishFilterService.instance;
+    return AnimatedBuilder(
+      animation: service,
+      builder: (context, _) {
+        if (!service.enabled) return const SizedBox.shrink();
+        final unconfigured = service.endpoint.isEmpty;
+        final unreachable = !unconfigured && service.reachable == false;
+        final folded = service.pageFolded;
+        final total = service.pageTotal;
+        final String text;
+        final Color color;
+        if (unconfigured) {
+          text = '大肥鱼过滤未配置 · 点此填服务端点';
+          color = colorScheme.error;
+        } else if (unreachable) {
+          final left = service.breakerRemainingSeconds;
+          text = '大肥鱼服务不可达，本页已放行${left > 0 ? '（$left s 后重试）' : ''}';
+          color = colorScheme.error;
+        } else if (total == 0) {
+          text = '大肥鱼过滤已开启，本页等待评分…';
+          color = colorScheme.outline;
+        } else {
+          text = '本页 $total 条评论，折叠 $folded 条';
+          color = folded > 0 ? colorScheme.secondary : colorScheme.outline;
+        }
+        return InkWell(
+          onTap: (unconfigured || unreachable)
+              ? () => Get.toNamed('/fishFilter')
+              : null,
+          child: Padding(
+            padding: const .fromLTRB(12, 3, 6, 3),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    text,
+                    maxLines: 1,
+                    overflow: .ellipsis,
+                    style: TextStyle(fontSize: 12, color: color),
+                  ),
+                ),
+                if (!unconfigured &&
+                    !unreachable &&
+                    (folded > 0 || service.expandAll))
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      padding: const .symmetric(horizontal: 8),
+                      minimumSize: const Size(0, 26),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    onPressed: service.toggleExpandAll,
+                    child: Text(
+                      service.expandAll ? '恢复折叠' : '全部展开',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: colorScheme.secondary,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 }

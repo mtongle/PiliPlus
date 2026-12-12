@@ -40,6 +40,7 @@ class VideoReplyReplyPanel extends CommonSlidePage {
     required this.replyType,
     this.isNested = false,
     this.upMid,
+    this.videoTitle,
   });
   final int? id;
   final int oid;
@@ -50,6 +51,7 @@ class VideoReplyReplyPanel extends CommonSlidePage {
   final int replyType;
   final bool isNested;
   final Int64? upMid;
+  final String? videoTitle;
 
   static Future<void>? toReply({
     required int oid,
@@ -129,6 +131,7 @@ class _VideoReplyReplyPanelState extends State<VideoReplyReplyPanel>
         rpid: widget.rpid,
         dialog: widget.dialog,
         replyType: widget.replyType,
+        videoTitle: widget.videoTitle,
       ),
       tag: _tag,
     );

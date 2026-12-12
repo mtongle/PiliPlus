@@ -138,6 +138,7 @@ abstract final class ReplyGrpc {
           ...response.replies,
         ],
         title: videoTitle,
+        trackPage: true,
       );
 
       // keyword filter
@@ -218,6 +219,7 @@ abstract final class ReplyGrpc {
     required int type,
     required int oid,
     required FeedPagination pagination,
+    String? videoTitle,
   }) async {
     final res = await GrpcReq.request(
       GrpcUrl.foldList,
@@ -229,7 +231,11 @@ abstract final class ReplyGrpc {
       FoldListResp.fromBuffer,
     );
     if (res.dataOrNull case final data?) {
-      FishFilterService.instance.evaluatePage(data.replies);
+      FishFilterService.instance.evaluatePage(
+        data.replies,
+        title: videoTitle,
+        trackPage: true,
+      );
     }
     return res..dataOrNull?.replies.removeWhere(needRemoveGrpc);
   }
@@ -240,6 +246,7 @@ abstract final class ReplyGrpc {
     required int root,
     required int dialog,
     required String? offset,
+    String? videoTitle,
   }) async {
     final res = await GrpcReq.request(
       GrpcUrl.dialogList,
@@ -253,7 +260,7 @@ abstract final class ReplyGrpc {
       DialogListReply.fromBuffer,
     );
     if (res.dataOrNull case final data?) {
-      FishFilterService.instance.evaluatePage(data.replies);
+      FishFilterService.instance.evaluatePage(data.replies, title: videoTitle);
     }
     return res..dataOrNull?.replies.removeWhere(needRemoveGrpc);
   }

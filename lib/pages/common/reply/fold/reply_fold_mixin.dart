@@ -10,6 +10,9 @@ import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 mixin BaseReplyFoldMixin<R> on ReplyController<R> {
   FoldCard? foldCard;
 
+  /// 大肥鱼过滤打分要的视频标题：能拿到上下文的子类覆写它，否则为 null。
+  String? get fishVideoTitle => null;
+
   void getFoldCard(List<MixedCard> mixedCards) {
     if (mixedCards.isNotEmpty) {
       foldCard = mixedCards.firstWhereOrNull((e) => e.type == .FOLD)?.fold;
@@ -24,6 +27,7 @@ mixin BaseReplyFoldMixin<R> on ReplyController<R> {
         oid: oid,
         type: replyType,
         pagination: foldCard!.foldPagination,
+        videoTitle: fishVideoTitle,
       );
       if (isClosed) return;
       if (res case Success(:final response)) {

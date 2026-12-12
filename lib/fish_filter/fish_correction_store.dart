@@ -88,6 +88,9 @@ abstract final class FishCorrectionStore {
 
   static int get count => countNotifier.value;
 
+  /// 全量记录（rpid → 记录），服务启动时用来还原用户指正。
+  static Map<String, FishCorrection> all() => _load();
+
   /// 记录一次纠正；同一 rpid 覆盖旧记录。
   static Future<void> record({
     required String rpid,
@@ -107,6 +110,21 @@ abstract final class FishCorrectionStore {
       SettingBoxKey.fishCorrections,
       [for (final c in map.values) jsonEncode(c.toJson())],
     );
+    countNotifier.value = map.length;
+  }
+
+  /// 撤销一条指正；不存在时什么也不做。
+  static Future<void> remove(String rpid) async {
+    final map = _load();
+    if (map.remove(rpid) == null) return;
+    if (map.isEmpty) {
+      await GStorage.setting.delete(SettingBoxKey.fishCorrections);
+    } else {
+      await GStorage.setting.put(
+        SettingBoxKey.fishCorrections,
+        [for (final c in map.values) jsonEncode(c.toJson())],
+      );
+    }
     countNotifier.value = map.length;
   }
 

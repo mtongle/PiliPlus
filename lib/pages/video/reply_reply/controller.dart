@@ -32,9 +32,14 @@ class VideoReplyReplyController extends ReplyController
     required this.rpid,
     required this.dialog,
     required this.replyType,
+    this.videoTitle,
   });
   final int? dialog;
   int? id;
+  /// 大肥鱼过滤打分用的视频标题（从视频评论面板带下来，可能为 null）。
+  final String? videoTitle;
+  @override
+  String? get fishVideoTitle => videoTitle;
   // 视频aid 请求时使用的oid
   @override
   int oid;
@@ -158,6 +163,7 @@ class VideoReplyReplyController extends ReplyController
           root: rpid,
           dialog: dialog!,
           offset: nextOffset,
+          videoTitle: fishVideoTitle,
         )
       : ReplyGrpc.detailList(
           type: replyType,

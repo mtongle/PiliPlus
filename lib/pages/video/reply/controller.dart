@@ -74,12 +74,14 @@ class VideoReplyController extends ReplyController<MainListReply>
         isVideoDetail: true,
         isNested: videoCtr.scrollKey.currentContext != null,
         upMid: upMid,
+        videoTitle: fishVideoTitle,
       ),
     );
   }
 
   /// 大肥鱼过滤要用视频标题算 ctx_title_* 三维；拿不到就传 null。
-  String? get _fishVideoTitle {
+  @override
+  String? get fishVideoTitle {
     try {
       return videoCtr.isUgc
           ? videoCtr.ugcIntroCtr.videoDetail.value.title
@@ -96,6 +98,6 @@ class VideoReplyController extends ReplyController<MainListReply>
     type: replyType,
     mode: mode,
     offset: nextOffset,
-    videoTitle: _fishVideoTitle,
+    videoTitle: fishVideoTitle,
   );
 }

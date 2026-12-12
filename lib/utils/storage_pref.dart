@@ -1136,7 +1136,7 @@ abstract final class Pref {
 
   static String get fishFilterEndpoint => _setting.get(
         SettingBoxKey.fishFilterEndpoint,
-        defaultValue: 'http://192.168.0.111:8790',
+        defaultValue: '',
       );
 
   static String get fishFilterApiKey =>

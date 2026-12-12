@@ -17,7 +17,6 @@ import 'package:PiliPlus/common/widgets/text_more/text_more.dart';
 import 'package:PiliPlus/common/widgets/translucent_row.dart';
 import 'package:PiliPlus/grpc/bilibili/main/community/reply/v1.pb.dart'
     show ReplyInfo, ReplyControl, Content, Url, ReplyControl_VoteOption, Emote;
-import 'package:PiliPlus/fish_filter/fish_correction_store.dart';
 import 'package:PiliPlus/fish_filter/fish_filter_service.dart';
 import 'package:PiliPlus/grpc/reply.dart';
 import 'package:PiliPlus/http/loading_state.dart';
@@ -471,12 +470,16 @@ class ReplyItemGrpc extends StatelessWidget {
     if (reason != null) {
       return _buildPlaceholder(context, colorScheme);
     }
-    if (!FishFilterService.instance.enabled) {
+    // replyLevel == 0 是「我的评论 / 收藏面板」等非评论流行，不参与折叠
+    if (!FishFilterService.instance.enabled || replyLevel == 0) {
       return _buildCommon(context, colorScheme);
     }
     // 服务端打分是异步的：先按当前状态渲染，分数回来后折叠行自己重建
     return _FishFoldHost(this);
   }
+
+  /// 与 [_buildCommon] 同一套缩进判定：主列表正文左缩进 45、操作行前置 36。
+  bool get _fishNoPad => replyLevel == 0 || depth >= 0;
 
   /// 大肥鱼过滤的折叠占位行：一行灰字 + 「展开」。
   Widget _buildFishPlaceholder(
@@ -490,20 +493,24 @@ class ReplyItemGrpc extends StatelessWidget {
       needDivider: needDivider,
       onTap: onExpand,
       onTapLine: onExpand,
+      onLongPress: replyLevel == 0 ? null : () => _showMore(context),
       content: _replyContentLayout(
-        noPad: true,
+        noPad: _fishNoPad,
         header: _buildHeader(context, colorScheme),
         message: GestureDetector(
           onTap: onExpand,
           child: Row(
-            mainAxisSize: MainAxisSize.min,
             children: [
-              Text(
-                '已按 AI 评分折叠',
-                style: TextStyle(
-                  height: 1.75,
-                  fontSize: 14,
-                  color: colorScheme.outline,
+              Flexible(
+                child: Text(
+                  '已按 AI 评分折叠',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    height: 1.75,
+                    fontSize: 14,
+                    color: colorScheme.outline,
+                  ),
                 ),
               ),
               if (_debugScoreOf(replyItem) case final s?) ...[
@@ -514,7 +521,7 @@ class ReplyItemGrpc extends StatelessWidget {
           ),
         ),
         actions: _replyActionBarLayout(
-          noPad: true,
+          noPad: _fishNoPad,
           leftButtons: [
             _replyTextButton(
               label: '展开',
@@ -543,7 +550,11 @@ class ReplyItemGrpc extends StatelessWidget {
     ReplyControl replyControl,
   ) {
     final message = _buildMessageWidget(context, colorScheme, replyControl);
-    if (!FishFilterService.instance.enabled) return message;
+    if (!FishFilterService.instance.enabled || replyLevel == 0) return message;
+    final score = _debugScoreOf(replyItem);
+    // 没打过分就没有「当前判断」可指正：按钮只给已评分的评论
+    final scored = FishFilterService.instance.scoreOf(replyItem) != null;
+    if (score == null && !scored) return message;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -554,11 +565,11 @@ class ReplyItemGrpc extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (_debugScoreOf(replyItem) case final s?) ...[
-                _scoreChip(colorScheme, s),
+              if (score != null) ...[
+                _scoreChip(colorScheme, score),
                 const SizedBox(width: 8),
               ],
-              _correctButton(context, colorScheme),
+              if (scored) _correctButton(context, colorScheme),
             ],
           ),
         ),
@@ -566,11 +577,16 @@ class ReplyItemGrpc extends StatelessWidget {
     );
   }
 
-  /// p(fish) 徽章：≥0.90 红 / 0.50–0.90 橙 / <0.50 灰。
+  /// p(fish) 徽章：≥ 阈值红 / 阈值下 0.15 内橙 / 更低灰。
+  ///
+  /// 三档都跟 `Pref.fishFilterThreshold` 走，颜色用主题角色色
+  /// （`error` / `tertiary` / `outline`），深色主题下也够对比度。
   Widget _scoreChip(ColorScheme colorScheme, double p) {
-    final color = p >= 0.90
+    final thr = FishFilterService.instance.threshold;
+    final warmFloor = thr - FishFilterService.warmBand;
+    final color = p >= thr
         ? colorScheme.error
-        : (p >= 0.50 ? Colors.orange : colorScheme.outline);
+        : (p >= warmFloor ? colorScheme.tertiary : colorScheme.outline);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
       decoration: BoxDecoration(
@@ -590,35 +606,41 @@ class ReplyItemGrpc extends StatelessWidget {
     );
   }
 
-  /// 指正按钮：点一下把当前判断翻转后记进本地 Hive。
+  /// 指正按钮：没指正过 → 点一下翻转判断并立刻生效；已指正 → 实心旗标，再点撤销。
   Widget _correctButton(BuildContext context, ColorScheme colorScheme) {
-    final feedback = FishFilterService.instance.isFolded(replyItem);
+    final svc = FishFilterService.instance;
+    final override = svc.overrideOf(replyItem);
+    final corrected = override != null;
     return IconButton(
       icon: Icon(
-        Icons.flag_outlined,
+        corrected ? Icons.flag : Icons.flag_outlined,
         size: 17,
-        color: colorScheme.outline,
+        color: corrected ? colorScheme.primary : colorScheme.outline,
       ),
-      tooltip: feedback
-          ? '指正：这是真人（当前判为鱼）'
-          : '指正：这是鱼（当前判为真人）',
+      tooltip: corrected
+          ? '已指正为${override ? '鱼' : '真人'}，再点撤销'
+          : (svc.isFolded(replyItem)
+              ? '指正：这是真人（当前判为鱼）'
+              : '指正：这是鱼（当前判为真人）'),
       visualDensity: VisualDensity.compact,
       padding: EdgeInsets.zero,
       constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-      onPressed: () => _onCorrect(context, feedback),
+      onPressed: _onCorrect,
     );
   }
 
-  Future<void> _onCorrect(BuildContext context, bool folded) async {
+  Future<void> _onCorrect() async {
     final svc = FishFilterService.instance;
-    await FishCorrectionStore.record(
-      rpid: replyItem.id.toString(),
-      text: replyItem.content.message,
-      folded: folded,
-      pFish: svc.scoreOf(replyItem),
-    );
     feedBack();
-    SmartDialog.showToast('已记录纠正');
+    if (svc.overrideOf(replyItem) != null) {
+      await svc.clearCorrection(replyItem);
+      SmartDialog.showToast('已撤销指正');
+      return;
+    }
+    // 当前折着 → 用户说是真人；当前放行 → 用户说是鱼
+    final isFish = !svc.isFolded(replyItem);
+    await svc.applyCorrection(replyItem, isFish: isFish);
+    SmartDialog.showToast(isFish ? '已指正为鱼，已折叠' : '已指正为真人，已展开');
   }
 
   Widget _buildPlaceholder(BuildContext context, ColorScheme colorScheme) {
@@ -657,7 +679,6 @@ class ReplyItemGrpc extends StatelessWidget {
 
   Widget _buildCommon(BuildContext context, ColorScheme colorScheme) {
     final replyControl = replyItem.replyControl;
-    final noPad = replyLevel == 0 || depth >= 0;
     return _replyItemLayout(
       context: context,
       depth: depth,
@@ -667,7 +688,7 @@ class ReplyItemGrpc extends StatelessWidget {
       onTapLine: toggleCollapse,
       onScrollLeft: onScrollLeft,
       content: _replyContentLayout(
-        noPad: noPad,
+        noPad: _fishNoPad,
         header: _buildHeader(context, colorScheme),
         voteOption: replyControl.hasVoteOption()
             ? _buildVoteOption(colorScheme, replyControl.voteOption)
@@ -676,7 +697,7 @@ class ReplyItemGrpc extends StatelessWidget {
         pictures: _buildPictures(),
         actions: replyLevel == 0
             ? null
-            : _buttonAction(context, colorScheme, replyControl, noPad),
+            : _buttonAction(context, colorScheme, replyControl, _fishNoPad),
         subReplies: replyLevel == 1 && replyItem.count > Int64.ZERO
             ? _replyItemRow(context, colorScheme, replyItem.replies)
             : null,
@@ -1672,11 +1693,15 @@ class _FishFoldHost extends StatefulWidget {
 class _FishFoldHostState extends State<_FishFoldHost> {
   bool _open = false;
 
+  /// 上次渲染用的状态指纹：只有它变了才 setState（一页 50 行各挂一个监听）。
+  late Object? _sig;
+
   @override
   void initState() {
     super.initState();
     // 服务端分数是异步回来的，监听一次就够（每页最多通知几次）
     FishFilterService.instance.addListener(_onScores);
+    _sig = _signature();
   }
 
   @override
@@ -1685,8 +1710,23 @@ class _FishFoldHostState extends State<_FishFoldHost> {
     super.dispose();
   }
 
+  Object? _signature() {
+    final svc = FishFilterService.instance;
+    final item = widget.item.replyItem;
+    return (
+      !_open && svc.isFolded(item),
+      svc.scoreOf(item),
+      svc.overrideOf(item),
+      svc.expandAll,
+    );
+  }
+
   void _onScores() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    final next = _signature();
+    if (next == _sig) return;
+    _sig = next;
+    setState(() {});
   }
 
   @override
@@ -1700,7 +1740,10 @@ class _FishFoldHostState extends State<_FishFoldHost> {
     return item._buildFishPlaceholder(
       context,
       colorScheme,
-      () => setState(() => _open = true),
+      () => setState(() {
+        _open = true;
+        _sig = _signature();
+      }),
     );
   }
 }
