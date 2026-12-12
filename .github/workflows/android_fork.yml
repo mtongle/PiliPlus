@@ -92,6 +92,31 @@ jobs:
                   done
                   ls -l PiliPlus_android_*.apk
 
+            - name: 补签 V1+V2
+              env:
+                  KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+                  KS_ALIAS: ${{ secrets.KEY_ALIAS }}
+                  KS_KEY_PASS: ${{ secrets.KEY_PASSWORD }}
+              run: |
+                  set -euo pipefail
+                  BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+                  echo "build-tools: $BT"
+                  for f in PiliPlus_android_*.apk; do
+                    "$BT/zipalign" -p -f 4 "$f" "$f.aligned"
+                    "$BT/apksigner" sign \
+                      --ks android/app/key.jks --ks-pass "pass:$KS_PASS" \
+                      --ks-key-alias "$KS_ALIAS" --key-pass "pass:$KS_KEY_PASS" \
+                      --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled false \
+                      --out "$f.signed" "$f.aligned"
+                    mv "$f.signed" "$f"
+                    rm -f "$f.aligned"
+                    out=$("$BT/apksigner" verify --verbose "$f")
+                    echo "$out" | grep -E "Verified using v[0-9]"
+                    echo "$out" | grep -q "v1 scheme (JAR signing): true" || { echo "v1 签名缺失: $f" >&2; exit 1; }
+                    echo "$out" | grep -q "v2 scheme (APK Signature Scheme v2): true" || { echo "v2 签名缺失: $f" >&2; exit 1; }
+                    sha256sum "$f"
+                  done
+
             - name: 上传 arm64-v8a
               uses: actions/upload-artifact@v7
               with:
@@ -124,7 +149,7 @@ jobs:
                   name: 大肥鱼过滤 · 正式签名 CI 构建
                   body: |
                       包名已改为 `com.tongle.piliplus`，可与官方版共存安装；旧 fish 包的应用设置不会迁移，需重新填写 endpoint。
-                      正式签名（V1 + V2），由 fork CI 使用专用 keystore 签名。
+                      正式签名：专用 keystore（RSA 4096，30 年有效）。minSdk 24 时 Gradle 只产出 v2，CI 构建后用 apksigner 补签，最终 APK 为 V1 + V2 双方案签名（已由 apksigner verify 自检）。
                       versionCode 改为 commit 计数，versionName 为 `版本名-9位hash`，版本信息通过 dart-define 注入。
                       未经真机验证。
                   files: PiliPlus_android_*_arm64-v8a.apk
