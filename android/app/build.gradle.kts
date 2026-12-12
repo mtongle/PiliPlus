@@ -28,7 +28,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.tongle.piluplus"
+        applicationId = "com.tongle.piliplus"
         minSdk = flutter.minSdkVersion
         targetSdk = 37
         versionCode = flutter.versionCode

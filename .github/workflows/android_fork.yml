@@ -123,7 +123,7 @@ jobs:
                   tag_name: ${{ github.ref_name }}
                   name: 大肥鱼过滤 · 正式签名 CI 构建
                   body: |
-                      包名已改为 `com.tongle.piluplus`，可与官方版共存安装；旧 fish 包的应用设置不会迁移，需重新填写 endpoint。
+                      包名已改为 `com.tongle.piliplus`，可与官方版共存安装；旧 fish 包的应用设置不会迁移，需重新填写 endpoint。
                       正式签名（V1 + V2），由 fork CI 使用专用 keystore 签名。
                       versionCode 改为 commit 计数，versionName 为 `版本名-9位hash`，版本信息通过 dart-define 注入。
                       未经真机验证。
