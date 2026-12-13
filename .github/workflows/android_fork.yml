@@ -106,11 +106,12 @@ jobs:
                     "$BT/apksigner" sign \
                       --ks android/app/key.jks --ks-pass "pass:$KS_PASS" \
                       --ks-key-alias "$KS_ALIAS" --key-pass "pass:$KS_KEY_PASS" \
+                      --min-sdk-version 21 \
                       --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled false \
                       --out "$f.signed" "$f.aligned"
                     mv "$f.signed" "$f"
                     rm -f "$f.aligned"
-                    out=$("$BT/apksigner" verify --verbose "$f")
+                    out=$("$BT/apksigner" verify --verbose --min-sdk-version 21 "$f")
                     echo "$out" | grep -E "Verified using v[0-9]"
                     echo "$out" | grep -q "v1 scheme (JAR signing): true" || { echo "v1 签名缺失: $f" >&2; exit 1; }
                     echo "$out" | grep -q "v2 scheme (APK Signature Scheme v2): true" || { echo "v2 签名缺失: $f" >&2; exit 1; }
